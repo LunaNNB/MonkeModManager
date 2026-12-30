@@ -7,18 +7,8 @@ This program will install custom mods into Gorilla Tag automatically, and can be
 
 
 ## To have your mod added
-DM me:
-* The Github repository of the mod you want added 
-* Any dependencies
+DM @Ngbatzyt on discord.
 
-Or fork => [this](https://github.com/NgbatzYT/MonkeModInfo) <= repository and add it yourself with a PullRequest.
-Thank you Ngbatz for the MonkeModInfo github :p
-
-
-### Ensure that
-* your mod is built in the monke mod manager compatible format through `MakeRelease.ps1` (replace `netstandard2.0` with `netstandard2.1` in the code) or you use just a DLL in your release
-* you list the correct dependencies
-* your mod is fully working
-
+## Credits
 Src originally created by Ngbatz
 Redo by Zoe
