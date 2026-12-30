@@ -1,6 +1,6 @@
 # Monke Mod Manager
-![Preview]("https://github.com/user-attachments/assets/3e571db7-7d5c-4e96-b645-05806d1d5a1c"
-)
+
+<img width="1265" height="781" alt="Screenshot 2026-12-30 171009" src="https://github.com/user-attachments/assets/250cb8ce-9bab-411c-9320-3b5a211918d0" />
 
 
 This program will install custom mods into Gorilla Tag automatically, and can be re-run in order to update the mods
@@ -11,7 +11,7 @@ DM me:
 * The Github repository of the mod you want added 
 * Any dependencies
 
-Or fork => [this](https://github.com/NgbatzYT/MonkeModInfo) <= repository and add it yourself with a PullRequest
+Or fork => [this](https://github.com/NgbatzYT/MonkeModInfo) <= repository and add it yourself with a PullRequest.
 Thank you Ngbatz for the MonkeModInfo github :p
 
 
