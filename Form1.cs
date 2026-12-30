@@ -20,8 +20,6 @@ namespace MonkeModManager
         private string DefaultSteamInstallDirectory = @"C:\Program Files (x86)\Steam\steamapps\common\Gorilla Tag"; // Default Steam Install Directory
         public static string InstallDirectory = @""; // Install Directory Of Gorilla Tag
         Dictionary<string, int> groups = []; // All mod groups?
-        Dictionary<string, string> installed = []; // All Installed Mods
-        Dictionary<string, bool> installedr = []; // Selected from Installed Tab
         private List<ReleaseInfo> releases; // all ReleaseInfo's
         private bool modsDisabled;
         private int CurrentVersion = 18; // actual version is just below // (big changes update).(Feature update).(minor update).(hotfix) // i forget to forget fun fact
@@ -44,66 +42,113 @@ namespace MonkeModManager
                     InstallDirectory = Path.GetDirectoryName(path);
                     textBoxDirectory.Text = InstallDirectory;
                     EditConfig(InstallDirectory);
+                    GetInstalledMods();
+                    RefreshGameInfo();
+                    Logger.Info($"Gorilla Tag version type: {GameInfo.DetectPlatform(InstallDirectory)}");
                 }
                 else
                     MessageBox.Show(@"That's not Gorilla Tag, please try again.", "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        private void buttonInstall_Click(object sender, EventArgs e) => new Thread(Install).Start();
+        private async void buttonInstall_Click(object sender, EventArgs e) => await Install();
 
-        private async void Install()
+        private async Task Install()
         {
+            buttonInstall.Enabled = false;
+            List<string> done = [];
+            List<string> failed = [];
             try
             {
-                ChangeInstallButtonState(false);
-                UpdateStatus("Starting install sequence...");
-                foreach (ReleaseInfo release in releases)
+                var selected = releases.Where(x => x.Install).ToList();
+                Logger.Info($"Starting install of {selected.Count} item(s)...");
+                foreach (ReleaseInfo release in selected)
                 {
                     currentMod = release.Name;
-                    if (release.Install)
+                    try
                     {
-                        UpdateStatus(string.Format("Downloading...{0}", release.Name));
-                        byte[] file = await DownloadFile(release.Link, release.Name);
-                        UpdateStatus(string.Format("Installing...{0}", release.Name));
-                        string fileName = Path.GetFileName(release.Link);
-                        if (Path.GetExtension(fileName).Equals(".dll"))
+                        await InstallRelease(release);
+                        done.Add(release.Name);
+                    }
+                    catch (Exception ex)
+                    {
+                        failed.Add(release.Name);
+                        Logger.Error($"{release.Name} failed: {ex.Message}");
+                        if (release.Name.Contains("BepInEx"))
                         {
-                            string dir;
-                            if (release.InstallLocation == null)
-                            {
-                                dir = Path.Combine(InstallDirectory, @"BepInEx\plugins", Regex.Replace(release.Name, @"\s+", string.Empty));
-                                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                            }
-                            else
-                            {
-                                dir = Path.Combine(InstallDirectory, release.InstallLocation);
-                            }
-                            File.WriteAllBytes(Path.Combine(dir, fileName), file);
-
-                            var dllFile = Path.Combine(InstallDirectory, @"BepInEx\plugins", fileName);
-                            if (File.Exists(dllFile))
-                            {
-                                File.Delete(dllFile);
-                            }
+                            Logger.Error("Stopped: the other mods need BepInEx.");
+                            break;
                         }
-                        else
-                        {
-                            UnzipFile(file, (release.InstallLocation != null) ? Path.Combine(InstallDirectory, release.InstallLocation) : InstallDirectory);
-                        }
-
-                        UpdateStatus($"Installed {release.Name}!");
                     }
                 }
-                UpdateStatus("Install complete!");
-                ChangeInstallButtonState(true);
+
                 GetInstalledMods();
-                ConfigFix();
+                if (done.Count > 0) ConfigFix();
+
+                if (failed.Count == 0)
+                {
+                    UpdateStatus("Install complete!");
+                    Notify("Downloads finished", $"Installed: {string.Join(", ", done)}");
+                }
+                else
+                {
+                    UpdateStatus($"Finished with {failed.Count} failure(s). See the activity log.");
+                    Notify("Some downloads failed", $"Failed: {string.Join(", ", failed)}", true);
+                    MessageBox.Show($"These didn't install: {string.Join(", ", failed)}\n\nCheck the activity log for the reason. If it keeps happening, go to discord.gg/monkemod and tell 'Ngbatz'.", "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
-            catch (Exception e)
+            catch (Exception ex)
             {
-                MessageBox.Show(@"Hey, an error occurred. Please go to discord.gg/monkemod and tell 'Ngbatz' to fix this mod: '" + currentMod + @"'. Error: " + e.Message, "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Logger.Error($"Install stopped at {currentMod}: {ex.Message}");
+                Notify("Install stopped", ex.Message, true);
             }
+            finally
+            {
+                downloading = false;
+                player.Render();
+                buttonInstall.Enabled = true;
+                RefreshGameInfo();
+            }
+        }
+
+        private async Task InstallRelease(ReleaseInfo release)
+        {
+            var before = PluginFiles().ToDictionary(f => f, File.GetLastWriteTimeUtc);
+            UpdateStatus($"Downloading {release.Name}");
+            byte[] file = await DownloadFile(release.Link, release.Name);
+            string fileName = Path.GetFileName(release.Link);
+            Logger.Success($"Downloaded {release.Name} ({fileName}, {file.Length / 1024.0:N0} KB)");
+
+            UpdateStatus($"Installing {release.Name}");
+            if (Path.GetExtension(fileName).Equals(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                if (file.Length < 2 || file[0] != 'M' || file[1] != 'Z')
+                    throw new InvalidDataException("The download isn't a DLL file.");
+
+                string dir = release.InstallLocation == null
+                    ? Path.Combine(InstallDirectory, @"BepInEx\plugins", Regex.Replace(release.Name, @"\s+", string.Empty))
+                    : Path.Combine(InstallDirectory, release.InstallLocation);
+                Directory.CreateDirectory(dir);
+                string target = Path.Combine(dir, fileName);
+                File.WriteAllBytes(target, file);
+
+                if (!File.ReadAllBytes(target).SequenceEqual(file))
+                    throw new IOException("The saved file doesn't match the download.");
+
+                // Remove an old loose copy, unless that's the file just written.
+                string loose = Path.Combine(InstallDirectory, @"BepInEx\plugins", fileName);
+                if (!Path.GetFullPath(loose).Equals(Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase) && File.Exists(loose))
+                    File.Delete(loose);
+            }
+            else
+            {
+                if (file.Length < 2 || file[0] != 'P' || file[1] != 'K')
+                    throw new InvalidDataException("The download isn't a zip file.");
+                string destination = release.InstallLocation != null ? Path.Combine(InstallDirectory, release.InstallLocation) : InstallDirectory;
+                await Task.Run(() => UnzipFile(file, destination)); // checks each extracted file's size
+            }
+            Remember(release, before);
+            Logger.Success($"Installed and checked {release.Name}");
         }
 
         private void UnzipFile(byte[] data, string directory)
@@ -113,89 +158,28 @@ namespace MonkeModManager
             unzip.ExtractToDirectory(directory);
         }
 
-        private void ChangeInstallButtonState(bool enabled)
-        {
-            this.Invoke((MethodInvoker)(() =>
-            {
-                buttonInstall.Enabled = enabled;
-            }));
-        }
-
         private async Task<byte[]> DownloadFile(string url, string name)
         {
-            var t = new TaskCompletionSource<byte[]>();
+            using WebClient client = new() { Proxy = null };
+            client.Headers[HttpRequestHeader.UserAgent] = "Monke-Mod-Manager";
 
-            WebClient client = new()
-            {
-                Proxy = null
-            };
-
+            progressBar.Value = 0;
+            downloading = true;
+            player.Render();
             client.DownloadProgressChanged += (s, e) =>
             {
-                UpdateStatus($"Downloading... {name} {e.ProgressPercentage}%");
+                progressBar.Value = Math.Min(100, Math.Max(0, e.ProgressPercentage));
+                labelStatus.Text = $"Downloading {name} {e.ProgressPercentage}%";
             };
 
-            client.DownloadDataCompleted += (s, e) =>
-            {
-                t.SetResult(e.Result);
-            };
-            client.DownloadDataAsync(new Uri(url));
-            return t.Task.Result;
+            byte[] data = await client.DownloadDataTaskAsync(new Uri(url));
+
+            if (data.Length == 0) throw new InvalidDataException("The download was empty.");
+            if (long.TryParse(client.ResponseHeaders?[HttpResponseHeader.ContentLength], out long expected) && expected != data.Length)
+                throw new InvalidDataException($"Incomplete download: got {data.Length} of {expected} bytes.");
+            return data;
         }
 
-        private void listViewMods_ItemChecked(object sender, ItemCheckedEventArgs e)
-        {
-            ReleaseInfo release = (ReleaseInfo)e.Item.Tag;
-
-            if (release.Dependencies.Count > 0)
-            {
-                foreach (ListViewItem item in listViewMods.Items)
-                {
-                    ReleaseInfo plugin = (ReleaseInfo)item.Tag;
-
-                    if (plugin.Name == release.Name) continue;
-
-                    // if this depends on plugin
-                    if (release.Dependencies.Contains(plugin.Name))
-                    {
-                        if (e.Item.Checked)
-                        {
-                            item.Checked = true;
-                            item.ForeColor = System.Drawing.Color.DimGray;
-                        }
-                        else
-                        {
-                            release.Install = false;
-                            if (releases.Count(x => plugin.Dependents.Contains(x.Name) && x.Install) <= 1)
-                            {
-                                item.Checked = false;
-                                item.ForeColor = System.Drawing.Color.Black;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // don't allow user to uncheck if a dependent is checked
-            if (release.Dependents.Count > 0)
-            {
-                if (releases.Count(x => release.Dependents.Contains(x.Name) && x.Install) > 0)
-                {
-                    e.Item.Checked = true;
-                }
-            }
-
-            if (release.Name.Contains("BepInEx")) { e.Item.Checked = true; }
-
-            release.Install = e.Item.Checked;
-        }
-
-        private void listViewMods_ItemSelectionChanged(object sender, ListViewItemSelectionChangedEventArgs e)
-        {
-            buttonModInfo.Enabled = listViewMods.SelectedItems.Count > 0; // idk what this is for but i think its important // prolly is important
-        }
-        void listViewMods_DoubleClick(object sender, EventArgs e) => OpenLinkFromRelease();
-        void viewInfoToolStripMenuItem_Click(object sender, EventArgs e) => OpenLinkFromRelease(); // why is there 2 of these methods like what
         void buttonDiscordLink_Click(object sender, EventArgs e) => Process.Start("https://discord.gg/monkemod");
 
         private void buttonOpenGameFolder_Click(object sender, EventArgs e)
@@ -249,26 +233,16 @@ namespace MonkeModManager
                 }
 
                 UpdateStatus("All mods removed successfully!");
+                GetInstalledMods();
             }
         }
-        void buttonModInfo_Click(object sender, EventArgs e) => OpenLinkFromRelease();
-
-        private void OpenLinkFromRelease()
-        {
-            if (listViewMods.SelectedItems.Count > 0)
-            {
-                ReleaseInfo release = (ReleaseInfo)listViewMods.SelectedItems[0].Tag;
-                UpdateStatus($"Opening GitHub page for {release.Name}");
-                Process.Start(string.Format("https://github.com/{0}", release.GitPath));
-            }
-
-        }
-
         void Form1_Load(object sender, EventArgs e)
         {
-            CheckForUpdates();
-
             instance = this;
+            InitFeatures();
+            Logger.Info($"Monke Mod Manager v{VersionNumber} started.");
+
+            CheckForUpdates();
 
             InstallDirectory = Properties.Settings.Default.InstallDirectory;
 
@@ -298,16 +272,23 @@ namespace MonkeModManager
             }
 
             ConfigFix();
+            Logger.Info($"Gorilla Tag version type: {GameInfo.DetectPlatform(InstallDirectory)}");
+            var refresh = new System.Windows.Forms.Timer(components) { Interval = 10000 };
+            refresh.Tick += (s, a) => GetInstalledMods();
+            refresh.Start();
+            GetInstalledMods();
             new Thread(LoadRequiredPlugins).Start();
+            StartBannerSync();
+            StartDiscord();
         }
 
         private void UpdateStatus(string status)
         {
-            string formattedText = $"Status: {status}";
+            Logger.Info(status);
             this.Invoke((MethodInvoker)(() =>
             {
                 //Invoke so we can call from any thread
-                labelStatus.Text = formattedText;
+                labelStatus.Text = status;
             }));
         }
 
@@ -385,6 +366,9 @@ namespace MonkeModManager
 
         public void ConfigFix()
         {
+            // Don't create a BepInEx folder on an unpatched game: its presence is how "Patched" is decided.
+            if (!File.Exists(Path.Combine(InstallDirectory, "BepInEx", "core", "BepInEx.dll"))) return;
+
             var conf = Path.Combine(InstallDirectory, @"BepInEx\config\BepInEx.cfg");
             if (!File.Exists(conf))
             {
@@ -410,47 +394,9 @@ namespace MonkeModManager
                 LoadReleases();
                 this.Invoke((MethodInvoker)(() =>
                 {
-                    // Invoke so we can call from current thread
-                    // Update checkbox's text
-
-                    for (int i = 0; i < groups.Count(); i++)
-                    {
-                        var key = groups.First(x => x.Value == i).Key;
-                        var value = listViewMods.Groups.Add(new ListViewGroup(key, HorizontalAlignment.Left));
-                        groups[key] = value;
-                    }
-
-                    foreach (ReleaseInfo release in releases)
-                    {
-                        ListViewItem item = new()
-                        {
-                            Text = release.Name
-                        };
-                        if (!String.IsNullOrEmpty(release.Version)) item.Text = $"{release.Name} - {release.Version}";
-                        if (!String.IsNullOrEmpty(release.Tag)) { item.Text = string.Format("{0} - ({1})", release.Name, release.Tag); }
-                        ;
-                        item.SubItems.Add(release.Author);
-                        item.Tag = release;
-                        if (release.Install)
-                        {
-                            listViewMods.Items.Add(item);
-                        }
-                        CheckDefaultMod(release, item);
-
-                        if (release.Group == null || !groups.ContainsKey(release.Group))
-                        {
-                            item.Group = listViewMods.Groups[groups["Uncategorized"]];
-                        }
-                        else if (groups.ContainsKey(release.Group))
-                        {
-                            int index = groups[release.Group];
-                            item.Group = listViewMods.Groups[index];
-                        }
-                    }
-
-                    tabControlMain.Enabled = true;
+                    BuildTiles();
                     buttonInstall.Enabled = true;
-
+                    _ = PreloadAssets();
                 }));
 
                 UpdateStatus("Release info updated!");
@@ -458,21 +404,11 @@ namespace MonkeModManager
             }
             catch (Exception e)
             {
+                Invoke((MethodInvoker)FinishLoading);
+                Logger.Error($"Couldn't load the mod list: {e.Message}");
                 MessageBox.Show(e.Message, "Error!");
                 return;
             }
-        }
-
-        private void CheckDefaultMod(ReleaseInfo release, ListViewItem item)
-        {
-            if (release.Name.Contains("BepInEx"))
-            {
-                item.Checked = true;
-                item.ForeColor = System.Drawing.Color.DimGray;
-            }
-            else
-                release.Install = false;
-
         }
 
         private void NotFoundHandler()
@@ -504,6 +440,7 @@ namespace MonkeModManager
 
         private void ShowErrorFindingDirectoryMessage()
         {
+            Program.CloseSplash(); // it would cover the message
             MessageBox.Show("""We couldn't find your Gorilla Tag installation, please press "OK" and point us to it""", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             NotFoundHandler();
             this.TopMost = true;
@@ -527,9 +464,8 @@ namespace MonkeModManager
                 if (!File.Exists(Path.Combine(InstallDirectory, "mods.disable")))
                     return;
                 File.Move(Path.Combine(InstallDirectory, "mods.disable"), Path.Combine(InstallDirectory, "winhttp.dll"));
-                modsButton.Text = "Disable Mods";
-                modsButton.BackColor = System.Drawing.Color.Transparent;
                 modsDisabled = false;
+                UpdateModsButton();
                 UpdateStatus("Enabled mods!");
             }
             else
@@ -537,143 +473,36 @@ namespace MonkeModManager
                 if (!File.Exists(Path.Combine(InstallDirectory, "winhttp.dll")))
                     return;
                 File.Move(Path.Combine(InstallDirectory, "winhttp.dll"), Path.Combine(InstallDirectory, "mods.disable"));
-                modsButton.Text = "Enable Mods";
-                modsButton.BackColor = System.Drawing.Color.IndianRed;
                 modsDisabled = true;
+                UpdateModsButton();
                 UpdateStatus("Disabled mods!");
             }
         }
 
 
-        public void GetInstalledMods()
-        {
-            listView1.Items.Clear();
-            installedr.Clear();
-            installed.Clear();
-
-            var modsPath = Path.Combine(InstallDirectory, "BepInEx\\plugins");
-
-            if (!Directory.Exists(modsPath))
-            {
-                return;
-            }
-
-
-            var modDlls = Directory.GetFiles(modsPath, "*.dll", SearchOption.AllDirectories).Concat(Directory.GetFiles(modsPath, "*.disable", SearchOption.AllDirectories));
-
-            foreach (var d in modDlls)
-            {
-                ListViewItem item = new();
-
-                if (installed.ContainsKey(Path.GetFileNameWithoutExtension(d)))
-                {
-                    int a = 0;
-                    foreach (var i in installed)
-                    {
-                        if (i.Key.Contains(Path.GetFileNameWithoutExtension(d)))
-                        {
-                            a++;
-                        }
-                    }
-                    a++;
-                    if (Path.GetExtension(d) == ".disable")
-                    {
-                        item.Text = Path.GetFileNameWithoutExtension(d) + $" {a}" + " - Disabled";
-                    }
-                    else
-                        item.Text = Path.GetFileNameWithoutExtension(d) + @" " + a;
-                }
-                else
-                {
-                    if (Path.GetExtension(d) == ".disable")
-                    {
-                        item.Text = Path.GetFileNameWithoutExtension(d) + " - Disabled";
-                    }
-                    else
-                        item.Text = Path.GetFileNameWithoutExtension(d);
-                }
-
-                installed.Add(item.Text, d);
-
-                listView1.Items.Add(item);
-            }
-        }
-
-        private void button1_Click(object sender, EventArgs e)
-        {
-            foreach (var d in installed)
-            {
-                if (installedr.ContainsKey(d.Key) && installedr[d.Key])
-                    if (File.Exists(d.Value))
-                    {
-                        File.Delete(d.Value);
-                        UpdateStatus($"Uninstalled {d.Key}...");
-                    }
-            }
-            GetInstalledMods();
-        }
-        private void listView1_ItemChecked(object sender, ItemCheckedEventArgs e)
-        {
-            foreach (ListViewItem item in listView1.Items)
-            {
-                if (item == null || String.IsNullOrEmpty(item.Text)) return;
-
-                installedr.Remove(item.Text);
-                installedr.Add(item.Text, item.Checked);
-            }
-        }
-
         private void CheckForUpdates()
         {
+            const string updateFile = "https://raw.githubusercontent.com/LunaNNB/ManagerInfo/main/update";
+            const string downloadPage = "https://github.com/LunaNNB/ManagerInfo/releases/latest";
             try
             {
                 UpdateStatus("Checking for updates...");
-                short version = Convert.ToInt16(DownloadSite("https://raw.githubusercontent.com/NgbatzYT/MonkeModManager/master/update"));
-                if (version > CurrentVersion)
+                using var client = new WebClient();
+                client.Headers[HttpRequestHeader.UserAgent] = "Monke-Mod-Manager";
+                if (Convert.ToInt16(client.DownloadString(updateFile).Trim()) <= CurrentVersion) return;
+
+                this.Invoke((MethodInvoker)(() =>
                 {
-                    this.Invoke((MethodInvoker)(() =>
-                    {
-                        MessageBox.Show(@"You have an old version of MMM.", @"Update Available", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        Process.Start("https://github.com/NgbatzYT/MonkeModManager/releases/latest");
-                        Environment.Exit(0);
-                    }));
-                }
+                    Program.CloseSplash(); // it would cover the message
+                    MessageBox.Show(@"You have an old version of MMM.", @"Update Available", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Process.Start(downloadPage);
+                    Environment.Exit(0);
+                }));
             }
-            catch
+            catch (Exception ex) // offline, or no update file yet: carry on
             {
-                MessageBox.Show(@"An error occured while checking for updates, MMM will now close.", @"Update Unknown", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                Environment.Exit(0);
+                Logger.Error($"Couldn't check for updates: {ex.Message}");
             }
-        }
-
-        private void button3_Click(object sender, EventArgs e)
-        {
-            foreach (var d in installed)
-            {
-                if (installedr.ContainsKey(d.Key) && installedr[d.Key])
-                    if (File.Exists(d.Value))
-                    {
-                        var el = Path.ChangeExtension(d.Value, ".disable");
-                        File.Move(d.Value, el);
-                        UpdateStatus($"Disabled {d.Key}...");
-                    }
-            }
-            GetInstalledMods();
-        }
-
-        private void button4_Click(object sender, EventArgs e)
-        {
-            foreach (var d in installed)
-            {
-                if (installedr.ContainsKey(d.Key) && installedr[d.Key])
-                    if (File.Exists(d.Value))
-                    {
-                        var el = Path.ChangeExtension(d.Value, ".dll");
-                        File.Move(d.Value, el);
-                        UpdateStatus($"Enabled {d.Key}...");
-                    }
-            }
-            GetInstalledMods();
         }
 
         private void button6_Click(object sender, EventArgs e) // Backup manager button
@@ -687,37 +516,7 @@ namespace MonkeModManager
             GetInstalledMods();
         }
 
-        private void button7_Click(object sender, EventArgs e)
-        {
-            try
-            {
-                MessageBox.Show("Make sure you trust who made the mod you are installing, if you don't trust them do NOT install it.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-
-                using var fileDialog = new OpenFileDialog();
-                fileDialog.Multiselect = false;
-                fileDialog.Filter = @"Dll files (.dll)|*.dll";
-                fileDialog.FilterIndex = 1;
-
-                if (fileDialog.ShowDialog() == DialogResult.OK)
-                {
-                    string path = fileDialog.FileName;
-                    if (Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase))
-                    {
-                        UpdateStatus("Installing External Mod...");
-                        File.Copy(Path.GetFullPath(path), Path.Combine(InstallDirectory, "BepInEx/plugins", Path.GetFileName(path)));
-                        UpdateStatus("Installed External Mod.");
-                    }
-                    else
-                    {
-                        MessageBox.Show("Error.", "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message, @"Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
+        private void button7_Click(object sender, EventArgs e) => ImportMods();
 
         private void button8_Click(object sender, EventArgs e)
         {

@@ -19,6 +19,8 @@ namespace MonkeModManager
         public BackupManager()
         {
             InitializeComponent();
+            Theme.Apply(this);
+            if (Form1.instance != null) Icon = Form1.instance.Icon;
         }
 
         private void button4_Click(object sender, EventArgs e) => Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MonkeModManager", "Backups"));
