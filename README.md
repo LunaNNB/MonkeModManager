@@ -1,5 +1,5 @@
 # Monke Mod Manager
-![Preview](<img width="1265" height="781" alt="Screenshot 2026-12-30 171009" src="https://github.com/user-attachments/assets/3e571db7-7d5c-4e96-b645-05806d1d5a1c" />
+![Preview]("https://github.com/user-attachments/assets/3e571db7-7d5c-4e96-b645-05806d1d5a1c"
 )
 
 
