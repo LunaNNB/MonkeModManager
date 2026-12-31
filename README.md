@@ -7,7 +7,7 @@ This program will install custom mods into Gorilla Tag automatically, and can be
 
 
 ## To have your mod added
-DM @Ngbatzyt on discord.
+uhhh post your mod in GTMG ok ya
 
 ## Credits
 Src originally created by Ngbatz
