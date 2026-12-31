@@ -37,7 +37,8 @@ namespace MonkeModManager
         private Control BuildManagePage()
         {
             var page = new Panel { BackColor = Color.Transparent };
-            tabs = new Panel { Dock = DockStyle.Top, Height = 56 };
+            tabs = new SmoothPanel { Dock = DockStyle.Top, Height = 56 };
+            tabs.Paint += (s, e) => PaintMovingTabs(e.Graphics);
             tabs.Resize += (s, e) => LayoutTabs();
             buttonInstall = Theme.Button("Install / update", buttonInstall_Click); // not shown; tracks "list loaded"
             buttonInstall.Enabled = false;
@@ -49,7 +50,7 @@ namespace MonkeModManager
             addonList = CardList();
             dependencyList = CardList();
             columns.Controls.Add(Box("Add-ons", addonList), 0, 0);
-            columns.Controls.Add(Box("Dependencies", dependencyList), 1, 0);
+            columns.Controls.Add(Box("Libraries", dependencyList), 1, 0);
             installedView = columns;
 
             tiles = new ScrollingFlow { Dock = DockStyle.Fill, AutoScroll = true };
@@ -125,6 +126,8 @@ namespace MonkeModManager
             installedSignature = signature;
             installedVersion++;
             installedCount = InstalledMods().Count;
+            UpdateCosmetics();
+            CheckPatchGate();
             ShowGroup(currentGroup);
         }
 
@@ -212,9 +215,10 @@ namespace MonkeModManager
                 .Where(m => Matches(m.Name, m.Release?.Author))
                 .Where(m => currentGroup == "All" || (m.Release != null && GroupOf(m.Release) == currentGroup))
                 .ToList();
-            bool IsDependency(InstalledMod m) => m.Release != null && m.Release.Dependents.Count > 0;
+            bool IsDependency(InstalledMod m) => m.Release != null &&
+                (m.Release.Dependents.Count > 0 || string.Equals(m.Release.Group, "Core", StringComparison.OrdinalIgnoreCase));
             Fill(addonList, shown.Where(m => !IsDependency(m)).ToList(), "No add-ons here yet.");
-            Fill(dependencyList, shown.Where(IsDependency).ToList(), "No dependencies here.");
+            Fill(dependencyList, shown.Where(IsDependency).ToList(), "No libraries here.");
         }
 
         private void Fill(FlowLayoutPanel list, List<InstalledMod> mods, string empty)
@@ -411,19 +415,37 @@ namespace MonkeModManager
             GetInstalledMods();
         }
 
-        private void DeleteMod(InstalledMod mod)
+        private void DeleteMod(InstalledMod mod) => OpenModDialog(mod.Release, false, mod);
+
+        private List<string> NeededBy(InstalledMod mod) =>
+            mod.Release == null ? [] : InstalledReleaseNames().Where(mod.Release.Dependents.Contains).ToList();
+
+        private void RemoveMod(InstalledMod mod)
         {
-            var needs = mod.Release == null ? [] : InstalledReleaseNames().Where(mod.Release.Dependents.Contains).ToList();
-            var warning = needs.Count > 0 ? $"\n\nThese need it and may stop working: {string.Join(", ", needs)}" : "";
-            if (MessageBox.Show($"Delete {mod.Name}?{warning}", "Confirm Delete", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             try
             {
                 foreach (var file in mod.Files) File.Delete(file);
+                RemoveOwnFolders(mod);
                 UpdateStatus($"Uninstalled {mod.Name}");
             }
             catch (Exception ex) { ShowFileError(mod, ex); }
             installedSignature = null;
             GetInstalledMods();
+        }
+
+        // Also erases the folder made for this mod, with whatever it saved in there. Shared folders are left alone.
+        private static void RemoveOwnFolders(InstalledMod mod)
+        {
+            static string Plain(string s) => Regex.Replace(s, @"\s+", "");
+            var plugins = Path.GetFullPath(Path.Combine(InstallDirectory, "BepInEx", "plugins")) + Path.DirectorySeparatorChar;
+            foreach (var folder in mod.Files.Select(f => Path.GetFullPath(Path.GetDirectoryName(f))).Distinct())
+            {
+                if (!Directory.Exists(folder) || !folder.StartsWith(plugins, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Plain(Path.GetFileName(folder)).Equals(Plain(mod.Name), StringComparison.OrdinalIgnoreCase)) continue;
+                bool othersInside = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+                    .Any(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".disable", StringComparison.OrdinalIgnoreCase));
+                if (!othersInside) Directory.Delete(folder, true);
+            }
         }
 
         private void ShowFileError(InstalledMod mod, Exception ex)

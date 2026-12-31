@@ -29,8 +29,21 @@ namespace MonkeModManager
             ApplyIcon(AppIcon.LoadCustom() ?? defaultIcon);
             notifyIcon.Visible = true;
 
-            modsDisabled = File.Exists(Path.Combine(Properties.Settings.Default.InstallDirectory, "mods.disable"));
-            UpdateModsButton();
+            RestoreDisabledMods();
+        }
+
+        // The Disable mods button is gone, so turn mods back on for anyone who left them off.
+        private void RestoreDisabledMods()
+        {
+            try
+            {
+                var folder = Properties.Settings.Default.InstallDirectory;
+                string off = Path.Combine(folder, "mods.disable"), on = Path.Combine(folder, "winhttp.dll");
+                if (!File.Exists(off) || File.Exists(on)) return;
+                File.Move(off, on);
+                Logger.Info("Mods were disabled, so they've been turned back on.");
+            }
+            catch (Exception ex) { Logger.Error($"Couldn't turn mods back on: {ex.Message}"); }
         }
 
         private void AppendLog(DateTime time, LogLevel level, string message)
@@ -87,13 +100,6 @@ namespace MonkeModManager
                 Logger.Info("App icon reset to the default.");
             }
             catch (Exception ex) { Logger.Error($"Couldn't reset the icon: {ex.Message}"); }
-        }
-
-        private void UpdateModsButton()
-        {
-            modsButton.Text = modsDisabled ? "Enable mods" : "Disable mods";
-            if (modsDisabled) modsButton.ForeColor = Theme.Error;
-            else Theme.Style(modsButton);
         }
 
         private void RefreshGameInfo()

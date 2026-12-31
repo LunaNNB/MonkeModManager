@@ -21,7 +21,6 @@ namespace MonkeModManager
         public static string InstallDirectory = @""; // Install Directory Of Gorilla Tag
         Dictionary<string, int> groups = []; // All mod groups?
         private List<ReleaseInfo> releases; // all ReleaseInfo's
-        private bool modsDisabled;
         private int CurrentVersion = 18; // actual version is just below // (big changes update).(Feature update).(minor update).(hotfix) // i forget to forget fun fact
         public const string VersionNumber = "2.7.2.2";
         private string currentMod;
@@ -58,6 +57,7 @@ namespace MonkeModManager
             buttonInstall.Enabled = false;
             List<string> done = [];
             List<string> failed = [];
+            string errorCode = null;
             try
             {
                 var selected = releases.Where(x => x.Install).ToList();
@@ -73,6 +73,7 @@ namespace MonkeModManager
                     catch (Exception ex)
                     {
                         failed.Add(release.Name);
+                        errorCode ??= ErrorCode(ex);
                         Logger.Error($"{release.Name} failed: {ex.Message}");
                         if (release.Name.Contains("BepInEx"))
                         {
@@ -94,13 +95,14 @@ namespace MonkeModManager
                 {
                     UpdateStatus($"Finished with {failed.Count} failure(s). See the activity log.");
                     Notify("Some downloads failed", $"Failed: {string.Join(", ", failed)}", true);
-                    MessageBox.Show($"These didn't install: {string.Join(", ", failed)}\n\nCheck the activity log for the reason. If it keeps happening, go to discord.gg/monkemod and tell 'Ngbatz'.", "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    ShowInstallError(errorCode);
                 }
             }
             catch (Exception ex)
             {
                 Logger.Error($"Install stopped at {currentMod}: {ex.Message}");
                 Notify("Install stopped", ex.Message, true);
+                ShowInstallError(ErrorCode(ex));
             }
             finally
             {
@@ -125,9 +127,7 @@ namespace MonkeModManager
                 if (file.Length < 2 || file[0] != 'M' || file[1] != 'Z')
                     throw new InvalidDataException("The download isn't a DLL file.");
 
-                string dir = release.InstallLocation == null
-                    ? Path.Combine(InstallDirectory, @"BepInEx\plugins", Regex.Replace(release.Name, @"\s+", string.Empty))
-                    : Path.Combine(InstallDirectory, release.InstallLocation);
+                string dir = InstallFolder(release);
                 Directory.CreateDirectory(dir);
                 string target = Path.Combine(dir, fileName);
                 File.WriteAllBytes(target, file);
@@ -144,11 +144,31 @@ namespace MonkeModManager
             {
                 if (file.Length < 2 || file[0] != 'P' || file[1] != 'K')
                     throw new InvalidDataException("The download isn't a zip file.");
-                string destination = release.InstallLocation != null ? Path.Combine(InstallDirectory, release.InstallLocation) : InstallDirectory;
+                // BepInEx itself, and zips that already contain a BepInEx folder, belong in the game folder.
+                bool gameLayout = string.IsNullOrWhiteSpace(release.InstallLocation) && (IsBepInEx(release) || HasBepInExFolder(file));
+                string destination = gameLayout ? InstallDirectory : InstallFolder(release);
+                Directory.CreateDirectory(destination);
                 await Task.Run(() => UnzipFile(file, destination)); // checks each extracted file's size
             }
             Remember(release, before);
             Logger.Success($"Installed and checked {release.Name}");
+        }
+
+        // "install_location" from the mod list wins; otherwise the mod gets its own folder in plugins.
+        private string InstallFolder(ReleaseInfo release)
+        {
+            if (!string.IsNullOrWhiteSpace(release.InstallLocation))
+                return Path.Combine(InstallDirectory, release.InstallLocation);
+
+            var name = Regex.Replace(release.Name, @"\s+", string.Empty);
+            name = string.Concat(name.Split(Path.GetInvalidFileNameChars())).TrimEnd('.');
+            return Path.Combine(InstallDirectory, @"BepInEx\plugins", name);
+        }
+
+        private static bool HasBepInExFolder(byte[] data)
+        {
+            using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(data));
+            return zip.Entries.Any(e => e.FullName.Replace('\\', '/').StartsWith("BepInEx/", StringComparison.OrdinalIgnoreCase));
         }
 
         private void UnzipFile(byte[] data, string directory)
@@ -326,10 +346,10 @@ namespace MonkeModManager
 
         private void LoadReleases()
         {
-            JSONNode decodedGroups = JSON.Parse(DownloadSite("https://raw.githubusercontent.com/ngbatzyt/MonkeModInfo/master/groupinfo.json?nocache={DateTime.Now:ddMMyyyyHHmmss}"));
+            JSONNode decodedGroups = JSON.Parse(DownloadSite($"https://raw.githubusercontent.com/LunaNNB/MonkeModInfo/master/groupinfo.json?nocache={DateTime.Now:ddMMyyyyHHmmss}"));
             JSONNode decodedMods = null;
 
-            decodedMods = JSON.Parse(DownloadSite($"https://raw.githubusercontent.com/ngbatzyt/MonkeModInfo/master/modinfo.json?nocache={DateTime.Now:ddMMyyyyHHmmss}"));
+            decodedMods = JSON.Parse(DownloadSite($"https://raw.githubusercontent.com/LunaNNB/MonkeModInfo/master/modinfo.json?nocache={DateTime.Now:ddMMyyyyHHmmss}"));
 
 
             var allMods = decodedMods.AsArray;
@@ -373,7 +393,7 @@ namespace MonkeModManager
             if (!File.Exists(conf))
             {
                 Directory.CreateDirectory(Path.Combine(InstallDirectory, @"BepInEx", "config"));
-                var eggs = DownloadSite("https://github.com/NgbatzYT/MonkeModInfo/raw/refs/heads/master/BepInEx.cfg");
+                var eggs = DownloadSite("https://github.com/LunaNNB/MonkeModInfo/raw/refs/heads/master/BepInEx.cfg");
                 if (eggs != null) File.WriteAllText(conf, eggs);
 
             }
@@ -457,29 +477,6 @@ namespace MonkeModManager
         {
             Process.Start("https://gorillatagmodding.ngbatzstudios.com/#/");
         }
-        private void modsButton_Click(object sender, EventArgs e)
-        {
-            if (modsDisabled)
-            {
-                if (!File.Exists(Path.Combine(InstallDirectory, "mods.disable")))
-                    return;
-                File.Move(Path.Combine(InstallDirectory, "mods.disable"), Path.Combine(InstallDirectory, "winhttp.dll"));
-                modsDisabled = false;
-                UpdateModsButton();
-                UpdateStatus("Enabled mods!");
-            }
-            else
-            {
-                if (!File.Exists(Path.Combine(InstallDirectory, "winhttp.dll")))
-                    return;
-                File.Move(Path.Combine(InstallDirectory, "winhttp.dll"), Path.Combine(InstallDirectory, "mods.disable"));
-                modsDisabled = true;
-                UpdateModsButton();
-                UpdateStatus("Disabled mods!");
-            }
-        }
-
-
         private void CheckForUpdates()
         {
             const string updateFile = "https://raw.githubusercontent.com/LunaNNB/ManagerInfo/main/update";

@@ -19,7 +19,7 @@ namespace MonkeModManager
         }
 
         private TextBox textBoxDirectory;
-        private Button buttonInstall, modsButton;
+        private Button buttonInstall;
         private Label labelStatus, labelVersion;
         private ProgressBar progressBar;
         private FlowLayoutPanel tiles;
@@ -52,6 +52,7 @@ namespace MonkeModManager
 
         private void InitializeComponent()
         {
+            SetGradientDefault();
             Theme.Use(WantDark());
             components = new System.ComponentModel.Container();
             var resources = new System.ComponentModel.ComponentResourceManager(typeof(Form1));
@@ -91,11 +92,11 @@ namespace MonkeModManager
             Shown += (s, e) => { rail.Show(this); player.Show(this); PlaceGlass(); };
 
             AddPage("Manage Add-ons", "\uE8FD", BuildManagePage(), null);
-            AddPage("Utilities", "\uE90F", BuildUtilitiesPage((Image)resources.GetObject("pictureBox1.Image")), null);
             AddPage("Patch info", "\uE946", BuildPatchPage(), () => { RefreshGameInfo(); LoadReleaseNotes(); });
             AddPage("Settings", "\uE713", BuildSettingsPage(), null);
             AddPage("Developer", "\uE943", null, null); // blank page
             AddPage("Credits", "\uE716", BuildCreditsPage(), null); // added last so the other positions don't move
+            AddPage("Cosmetics", "\uE771", BuildCosmeticsPage(), FillCosmetics); // hidden until a mod can use it
             SelectPage(0);
             LoadBackground();
             ApplyBackground();
@@ -149,8 +150,8 @@ namespace MonkeModManager
             rail.Render();
             player.Render();
             PlaceSearch();
-            PlacePinPad();
             PlaceModDialog();
+            PlacePatchGate();
         }
 
         private static void Draw(Graphics g, string text, Font font, Color color, RectangleF area, StringAlignment align = StringAlignment.Near)
@@ -169,8 +170,10 @@ namespace MonkeModManager
                 Draw(g, labelStatus.Text, Theme.Strong, Color.White, new RectangleF(94, 24, 380, 22));
                 Draw(g, "Monke Mod Manager", Theme.Body, Color.Silver, new RectangleF(94, 46, 380, 20));
                 if (downloading) DrawDownload(g);
+                else if (UninstallShown) DrawUninstall(g);
             };
             BuildPlayButton();
+            BuildUninstallButton(); // after Play, so its cursor wins over that button's
         }
 
         private static readonly Rectangle PlayArea = new(23, 21, 48, 48);
@@ -259,11 +262,13 @@ namespace MonkeModManager
                     Size = new Size(40, 40), Anchor = AnchorStyles.Top | AnchorStyles.Right,
                     Location = new Point(ClientSize.Width - 40 * (3 - i), 0)
                 };
-                Theme.Style(b);
+                // Title bar buttons: the whole square lights up, red for close.
+                b.FlatStyle = FlatStyle.Flat;
+                b.FlatAppearance.BorderSize = 0;
+                b.BackColor = Color.Transparent;
                 b.ForeColor = Theme.Text;
-                b.TextAlign = ContentAlignment.MiddleCenter;
-                if (i == 2) b.MouseEnter += (s, e) => b.ForeColor = Color.FromArgb(232, 17, 35); // close turns red
-                else b.MouseEnter += (s, e) => b.ForeColor = Theme.Accent;
+                b.FlatAppearance.MouseOverBackColor = i == 2 ? Color.FromArgb(232, 17, 35) : Color.FromArgb(60, 128, 128, 128);
+                b.FlatAppearance.MouseDownBackColor = i == 2 ? Color.FromArgb(150, 232, 17, 35) : Color.FromArgb(110, 128, 128, 128);
                 b.Click += (s, e) => action.click();
                 Controls.Add(b);
                 b.BringToFront();
@@ -313,43 +318,6 @@ namespace MonkeModManager
             bar.Controls.Add(labelStatus);
             bar.Controls.Add(progressBar);
             return bar;
-        }
-
-        private static FlowLayoutPanel Column(string title, params Control[] controls)
-        {
-            var column = new FlowLayoutPanel
-            {
-                FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false,
-                Margin = new Padding(0, 0, 32, 0)
-            };
-            column.Controls.Add(new Label { Text = title, Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 4, 0, 8), UseMnemonic = false });
-            foreach (var c in controls)
-            {
-                if (c is Button b) { b.AutoSize = false; b.Size = new Size(180, 32); }
-                column.Controls.Add(c);
-            }
-            return column;
-        }
-
-        private Control BuildUtilitiesPage(Image banana)
-        {
-            modsButton = Theme.Button("Disable mods", modsButton_Click);
-            var page = new ScrollingFlow { AutoScroll = true };
-            page.Controls.Add(Column("Mods",
-                modsButton,
-                Theme.Button("Backup manager", button6_Click),
-                Theme.Button("Install external mod", button7_Click),
-                Theme.Button("Uninstall all mods", buttonUninstallAll_Click)));
-            page.Controls.Add(Column("Folders",
-                Theme.Button("Game folder", buttonOpenGameFolder_Click),
-                Theme.Button("Config folder", buttonOpenConfigFolder_Click),
-                Theme.Button("Plugins folder", buttonOpenBepInExFolder_Click),
-                Theme.Button("Game log folder", button8_Click)));
-            page.Controls.Add(Column("Community",
-                Theme.Button("Modding guides", button2_Click),
-                Theme.Button("Join the Discord", buttonDiscordLink_Click),
-                new PictureBox { Image = banana, Size = new Size(96, 84), SizeMode = PictureBoxSizeMode.Zoom }));
-            return page;
         }
 
         private Control BuildPatchPage()

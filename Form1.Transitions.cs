@@ -96,7 +96,7 @@ namespace MonkeModManager
             }
         }
 
-        private const double MinimumFps = 50;
+        private const double MinimumFps = 15;
         private bool animationsTooSlow; // never saved, so a restart turns animations back on
 
         private bool AnimationsOn => Properties.Settings.Default.AnimationsEnabled && !animationsTooSlow;
@@ -113,7 +113,6 @@ namespace MonkeModManager
 
         private void SelectPage(int selected)
         {
-            ClosePinPad(); // switching menus cancels PIN entry
             CloseModDialog();
 
             // The first page appears before the window exists, so there is nothing to animate.
@@ -164,6 +163,7 @@ namespace MonkeModManager
             current = selected;
             for (int i = 0; i < pages.Count; i++) pages[i].Visible = i == selected;
             rail.Render();
+            player.Render(); // Uninstall only shows on Manage Add-ons
             onShown[selected]?.Invoke();
         }
 

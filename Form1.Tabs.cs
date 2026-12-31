@@ -12,9 +12,22 @@ namespace MonkeModManager
     // The category titles on the Manage Add-ons page, and how they move for the download screen.
     public partial class Form1
     {
-        private const int FadeMs = 150, TabSlideMs = 280, TabGap = 14;
+        private const int TabSlideMs = 450, TabGap = 14;
         private int tabAnimation;
         private bool tabsMoving;
+
+        private Action<Graphics> movingTabs; // draws the titles while they animate
+
+        // Redraws without flickering.
+        private sealed class SmoothPanel : Panel
+        {
+            public SmoothPanel() => DoubleBuffered = true;
+        }
+
+        private void PaintMovingTabs(Graphics g)
+        {
+            if (tabsMoving) movingTabs?.Invoke(g);
+        }
 
         private void BuildTabs()
         {
@@ -47,7 +60,7 @@ namespace MonkeModManager
             {
                 Text = text, AutoSize = true, Cursor = Cursors.Hand, UseMnemonic = false,
                 Font = TabNormal, ForeColor = Theme.Muted,
-                UseCompatibleTextRendering = true // lets the text fade
+                UseCompatibleTextRendering = true // looks the same as the animated copy
             };
             // Hovering brightens the letters only, with no box behind them.
             tab.MouseEnter += (s, e) => tab.ForeColor = Theme.Hot;
@@ -57,9 +70,6 @@ namespace MonkeModManager
         }
 
         private Color TabColor(Label tab) => tab.Text == currentGroup ? Theme.Text : Theme.Muted;
-
-        private static void Fade(Label tab, double amount, Color color) =>
-            tab.ForeColor = Color.FromArgb((int)(255 * Math.Max(0, Math.Min(1, amount))), color);
 
         // Either the installed add-ons (filtered by category) or the download grid, never both.
         private void ShowGroup(string group)
@@ -129,74 +139,64 @@ namespace MonkeModManager
             backTab.Location = new Point(importTab.Left + importTab.PreferredWidth + TabGap + 8, 0);
         }
 
-        // Going in: the others fade, the download title slides left, then Import and Back appear. Back plays it in reverse.
+        // Going in: the title slides left while the others fade out, and Import and Back
+        // fade in as it arrives. Back plays it in reverse.
+        // The labels are hidden meanwhile and drawn by hand: a Label can't fade,
+        // and the sliding one would pass behind the others.
         private async void AnimateTabs(bool download, int id)
         {
             tabsMoving = true;
             var places = TabPlaces();
             var home = places[downloadTab];
-            var others = places.Keys.Where(t => t != downloadTab).ToList();
+            PlaceDownloadButtons();
+            foreach (var tab in tabs.Controls.OfType<Label>()) tab.Visible = false;
 
-            async Task<bool> Run(int milliseconds, Action<double> step)
+            // 0 = every category showing, 1 = the download screen.
+            double progress = download ? 0 : 1;
+            movingTabs = g =>
             {
-                var clock = Stopwatch.StartNew();
-                double t = 0;
-                Stopwatch meter = null;
-                int frames = 0;
-                while (t < 1)
+                void Text(Label tab, PointF at, Color color, double amount)
                 {
-                    await Task.Run(() => WaitForRefresh());
-                    if (id != tabAnimation || IsDisposed) return false; // another click took over
-                    t = Math.Min(1.0, clock.ElapsedMilliseconds / (double)milliseconds);
-                    step(t);
-                    tabs.Invalidate(true);
-                    tabs.Update();
-                    if (meter == null) meter = Stopwatch.StartNew();
-                    else frames++;
+                    int alpha = (int)(255 * Math.Max(0, Math.Min(1, amount)));
+                    if (alpha == 0) return;
+                    using var brush = new SolidBrush(Color.FromArgb(alpha, color));
+                    g.DrawString(tab.Text, tab.Font, brush, at);
                 }
-                CheckFrameRate(frames, meter);
-                return true;
-            }
 
-            void FadeOthers(double amount) { foreach (var tab in others) Fade(tab, amount, TabColor(tab)); }
-            void Slide(double atHome)
-            {
-                // Eased, so it starts and stops gently.
-                double eased = atHome * atHome * (3 - 2 * atHome);
-                downloadTab.Location = new Point((int)(home.X * eased), (int)(home.Y * eased));
-            }
+                foreach (var pair in places)
+                    if (pair.Key != downloadTab) Text(pair.Key, pair.Value, TabColor(pair.Key), 1 - progress / 0.4);
 
-            void FadeButtons(double amount)
-            {
-                Fade(importTab, amount, Theme.Muted);
-                Fade(backTab, amount, Theme.Muted);
-            }
+                double buttons = (progress - 0.7) / 0.3; // starts once the title is nearly there
+                Text(importTab, importTab.Location, Theme.Muted, buttons);
+                Text(backTab, backTab.Location, Theme.Muted, buttons);
 
-            downloadTab.Visible = true;
-            if (download)
+                // Smooth in, smooth out: starts gently, speeds up, then settles.
+                double eased = progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.Pow(2 - 2 * progress, 3) / 2;
+                float left = (float)(1 - eased);
+                Text(downloadTab, new PointF(home.X * left, home.Y * left), TabColor(downloadTab), 1); // last, so it's on top
+            };
+            tabs.Invalidate();
+            tabs.Update();
+
+            var clock = Stopwatch.StartNew();
+            Stopwatch meter = null;
+            int frames = 0;
+            double t = 0;
+            while (t < 1)
             {
-                importTab.Visible = backTab.Visible = false;
-                downloadTab.Location = home;
-                if (!await Run(FadeMs, t => FadeOthers(1 - t))) return;
-                foreach (var tab in others) tab.Visible = false;
-                if (!await Run(TabSlideMs, t => Slide(1 - t))) return;
-                PlaceDownloadButtons();
-                FadeButtons(0);
-                importTab.Visible = backTab.Visible = true;
-                if (!await Run(FadeMs, FadeButtons)) return;
+                await Task.Run(() => WaitForRefresh());
+                if (id != tabAnimation || IsDisposed) return; // another click took over
+                t = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / TabSlideMs);
+                progress = download ? t : 1 - t;
+                tabs.Invalidate();
+                tabs.Update();
+                if (meter == null) meter = Stopwatch.StartNew();
+                else frames++;
             }
-            else
-            {
-                foreach (var tab in others) { tab.Location = places[tab]; tab.Visible = false; }
-                if (!await Run(FadeMs, t => FadeButtons(1 - t))) return;
-                importTab.Visible = backTab.Visible = false;
-                if (!await Run(TabSlideMs, t => Slide(t))) return;
-                FadeOthers(0);
-                foreach (var tab in others) tab.Visible = true;
-                if (!await Run(FadeMs, FadeOthers)) return;
-            }
+            CheckFrameRate(frames, meter);
             tabsMoving = false;
             LayoutTabs();
+            tabs.Invalidate();
         }
     }
 }

@@ -1,4 +1,4 @@
-using MonkeModManager.Internals;
+﻿using MonkeModManager.Internals;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -89,6 +89,8 @@ namespace MonkeModManager
             installedSignature = null;
             GetInstalledMods();
             ShowGroup(currentGroup);
+            loadingDone = true;
+            CheckPatchGate();
         }
     }
 }

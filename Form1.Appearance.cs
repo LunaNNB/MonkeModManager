@@ -102,17 +102,8 @@ namespace MonkeModManager
 
             Add(left, Heading("Appearance"),
                 Note("Menu animations"), Toggle(settings.AnimationsEnabled, on => settings.AnimationsEnabled = on),
+                Note("Background gradient"), Toggle(settings.GradientEnabled, on => { settings.GradientEnabled = on; ApplyBackground(); }),
                 Link("Choose a background picture", ChooseBackground_Click), Link("Remove background picture", RemoveBackground_Click));
-
-            developerOptions = [Note("Background gradient"), Toggle(settings.GradientEnabled, on => { settings.GradientEnabled = on; ApplyBackground(); })];
-            foreach (var option in developerOptions) option.Visible = DeveloperMode;
-            // Sits under "Menu animations", above the two background picture links.
-            int below = left.Controls.Count - 2;
-            foreach (var option in developerOptions)
-            {
-                left.Controls.Add(option);
-                left.Controls.SetChildIndex(option, below++);
-            }
 
             Add(left, Heading("Mode"));
             foreach (var (mode, text) in new[] { ("Light", "Light"), ("Dark", "Dark"), ("System", "Use system setting") })
@@ -135,7 +126,7 @@ namespace MonkeModManager
             iconPreview = new PictureBox { Size = new Size(64, 64), SizeMode = PictureBoxSizeMode.Zoom, Margin = new Padding(3, 2, 0, 4) };
             labelVersion = new Label { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(3, 2, 0, 0) };
             Add(right, Heading("App icon"), iconPreview, Link("Change icon", ChangeIcon_Click), Link("Use default icon", ResetIcon_Click), labelVersion);
-            Add(right, Heading("Developer features"), DeveloperLink());
+            Add(right, Heading("Developer features"), Note("Locked. Coming in a future update."));
 
             logBox = new QuietRichTextBox
             {

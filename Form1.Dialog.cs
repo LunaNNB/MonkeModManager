@@ -17,19 +17,29 @@ namespace MonkeModManager
 
         private static readonly Size DialogSize = new(540, 250);
         private bool dialogWarning; // the "needs other libraries" question
-        private string[] DialogButtons => dialogWarning ? ["Continue?", "Cancel"] : ["Download", "Src", "Cancel"];
+        private InstalledMod dialogRemove; // set for the "Remove Add-on?" question
+        private string dialogError; // the error code, for the "Fatal Error!" box
+        // Any other question, such as "Wrong Mod Selected!". Shown as a black box.
+        private string askTitle, askMessage;
+        private string[] askButtons;
+        private Action<string> askAnswer;
+        private string[] DialogButtons => askTitle != null ? askButtons : dialogError != null ? ["Okay"] : dialogRemove != null ? ["No", "Completely Remove"] : dialogWarning ? ["Continue?", "Cancel"] : ["Download", "Src", "Cancel"];
 
         // Shares the width of the box equally between however many buttons there are.
         private Rectangle DialogButton(int i)
         {
+            if (dialogError != null) return new Rectangle(416, 188, 100, 34); // one little button on the right
             int width = (492 - 9 * (DialogButtons.Length - 1)) / DialogButtons.Length;
             return new Rectangle(24 + i * (width + 9), 188, width, 38);
         }
 
-        private void OpenModDialog(ReleaseInfo mod, bool warning = false)
+        private void OpenModDialog(ReleaseInfo mod, bool warning = false, InstalledMod remove = null, string error = null)
         {
             CloseModDialog();
+            askTitle = null;
             dialogWarning = warning;
+            dialogRemove = remove;
+            dialogError = error;
             dialogMod = mod;
             dialogHover = -1;
             modDialog = new GlassWindow { Blur = false, Tint = Color.FromArgb(150, 0, 0, 0) };
@@ -76,6 +86,16 @@ namespace MonkeModManager
             CheckFrameRate(frames, meter);
         }
 
+        private void Ask(string title, string message, string[] buttons, Action<string> answer)
+        {
+            OpenModDialog(null);
+            askTitle = title;
+            askMessage = message;
+            askButtons = buttons;
+            askAnswer = answer;
+            modDialog.Render();
+        }
+
         private void CloseModDialog()
         {
             modDialog?.Dispose();
@@ -105,11 +125,36 @@ namespace MonkeModManager
             if (button < 0 || modDialog == null) return;
             var mod = dialogMod;
             var choice = DialogButtons[button];
+            var remove = dialogRemove;
+            bool wasError = dialogError != null;
+            var answer = askTitle != null ? askAnswer : null;
             CloseModDialog();
             Activate();
-            if (choice == "Download" && NeedsLibraries(mod)) OpenModDialog(mod, true);
+            if (answer != null) { answer(choice); return; }
+            if (wasError) return; // "Okay" only closes the box
+            if (remove != null)
+            {
+                if (choice == "Completely Remove") RemoveMod(remove);
+            }
+            else if (choice == "Download" && NeedsLibraries(mod)) OpenModDialog(mod, true);
             else if (choice == "Download" || choice == "Continue?") await DownloadOne(mod);
             else if (choice == "Src") Process.Start($"https://github.com/{mod.GitPath}");
+        }
+
+        // Shown over the Download Add-ons menu when something couldn't be installed.
+        private void ShowInstallError(string code)
+        {
+            if (current != 0) SelectPage(0);
+            ShowGroup(DownloadTab);
+            OpenModDialog(null, error: code);
+        }
+
+        // A short code for what went wrong: the web server's number if there is one, otherwise Windows' own.
+        private static string ErrorCode(Exception ex)
+        {
+            if (ex is System.Net.WebException web)
+                return web.Response is System.Net.HttpWebResponse reply ? "HTTP " + (int)reply.StatusCode : web.Status.ToString();
+            return "0x" + ex.HResult.ToString("X8");
         }
 
         // True if downloading this would also bring in something that isn't installed yet.
@@ -149,7 +194,11 @@ namespace MonkeModManager
 
         private void DrawModDialog(Graphics g)
         {
-            bool dark = Theme.Dark;
+            bool removing = dialogRemove != null, broke = dialogError != null;
+            bool asking = askTitle != null;
+            bool black = removing || broke || asking; // these two are always black boxes
+            bool dark = Theme.Dark || black;
+            var ink1 = black ? Color.White : Theme.Text;
             var origin = DialogOrigin();
             // Scaled around the middle of the box while it pops in.
             g.TranslateTransform(origin.X + DialogSize.Width / 2f, origin.Y + DialogSize.Height / 2f);
@@ -161,8 +210,8 @@ namespace MonkeModManager
             var box = new Rectangle(Point.Empty, DialogSize);
             using (var shape = Rounded(box, 8))
             {
-                using var top = new SolidBrush(dark ? Color.FromArgb(44, 44, 44) : Color.White);
-                using var bottom = new SolidBrush(dark ? Color.FromArgb(32, 32, 32) : Color.FromArgb(243, 243, 243));
+                using var top = new SolidBrush(black ? Color.Black : dark ? Color.FromArgb(44, 44, 44) : Color.White);
+                using var bottom = new SolidBrush(black ? Color.Black : dark ? Color.FromArgb(32, 32, 32) : Color.FromArgb(243, 243, 243));
                 using var edge = new Pen(dark ? Color.FromArgb(80, 80, 80) : Color.FromArgb(200, 200, 200));
                 g.FillPath(top, shape);
                 var state = g.Save();
@@ -175,27 +224,44 @@ namespace MonkeModManager
             // Sizes in pixels, so the text fits the box at any Windows scaling.
             using var title = new Font("Segoe UI Semibold", 24f, GraphicsUnit.Pixel);
             using var body = new Font("Segoe UI", 16f, GraphicsUnit.Pixel);
-            Draw(g, dialogWarning ? "Whoa, hold on!" : "Apply Add-on", title, Theme.Text, new RectangleF(22, 22, 490, 36));
-            var version = string.IsNullOrEmpty(dialogMod.Version) ? "" : ", version " + dialogMod.Version;
-            using (var ink = new SolidBrush(Theme.Text))
-                g.DrawString(dialogWarning
-                        ? "This Add-on requires some additional Libraries to function, we can automatically download them but It's up to you to continue this installation."
-                        : $"{dialogMod.Name} by {dialogMod.Author}{version}. Anything it needs is downloaded with it.",
-                    body, ink, new RectangleF(24, 74, 492, 76));
+            var heading = asking ? askTitle : broke ? "Fatal Error!" : removing ? "Remove Add-on?" : dialogWarning ? "Whoa, hold on!" : "Apply Add-on";
+            Draw(g, heading, title, ink1, new RectangleF(22, 22, 490, 36));
+
+            string message;
+            if (asking)
+                message = askMessage;
+            else if (broke)
+                message = $"Uh oh, We've experienced a \"{dialogError}\" Error. Please try again later.";
+            else if (removing)
+            {
+                message = "If you Remove this Add-on, all of Its data will be erased, and the Add-on will no longer show in-game.";
+                var needs = NeededBy(dialogRemove);
+                if (needs.Count > 0) message += $"\nThese need it and may stop working: {string.Join(", ", needs)}";
+            }
+            else if (dialogWarning)
+                message = "This Add-on requires some additional Libraries to function, we can automatically download them but It's up to you to continue this installation.";
+            else
+            {
+                var version = string.IsNullOrEmpty(dialogMod.Version) ? "" : ", version " + dialogMod.Version;
+                message = $"{dialogMod.Name} by {dialogMod.Author}{version}. Anything it needs is downloaded with it.";
+            }
+            using (var ink = new SolidBrush(ink1))
+                g.DrawString(message, body, ink, new RectangleF(24, 70, 492, 92));
 
             for (int i = 0; i < DialogButtons.Length; i++)
             {
                 var area = DialogButton(i);
                 bool over = i == dialogHover, primary = i == 0;
-                var fill = primary ? (over ? Theme.AccentHover : Theme.Accent)
+                var fill = broke ? (over ? Color.FromArgb(232, 17, 35) : Color.FromArgb(196, 43, 28))
+                    : primary ? (over ? Theme.AccentHover : Theme.Accent)
                     : dark ? Color.FromArgb(over ? 82 : 62, over ? 82 : 62, over ? 82 : 62)
                     : Color.FromArgb(over ? 225 : 252, over ? 225 : 252, over ? 225 : 252);
                 using var shape = Rounded(area, 5);
                 using var brush = new SolidBrush(fill);
-                using var edge = new Pen(Color.FromArgb(40, Theme.Hot));
+                using var edge = new Pen(Color.FromArgb(40, ink1));
                 g.FillPath(brush, shape);
                 g.DrawPath(edge, shape);
-                Draw(g, DialogButtons[i], body, primary ? Color.White : Theme.Text, area, StringAlignment.Center);
+                Draw(g, DialogButtons[i], body, primary ? Color.White : ink1, area, StringAlignment.Center);
             }
         }
     }

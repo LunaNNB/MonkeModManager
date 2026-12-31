@@ -51,7 +51,7 @@ namespace MonkeModManager.Internals
 
         public static Button Button(string text, EventHandler click, bool primary = false)
         {
-            var b = new Button
+            Button b = new RevealButton
             {
                 Text = text,
                 AutoSize = true,
@@ -63,24 +63,27 @@ namespace MonkeModManager.Internals
             return b;
         }
 
-        /// <summary>Early Windows 10 style: no box, just blue text that changes colour under the mouse.</summary>
+        /// <summary>UWP style: a flat grey fill, an outline under the mouse and a darker fill when pressed.</summary>
         public static void Style(Button b, bool primary = false)
         {
-            if (!(b.Tag is string tag && tag == "mmm-text"))
+            if (!(b.Tag is string tag && tag == "mmm-uwp"))
             {
-                b.Tag = "mmm-text";
-                var rest = Color.Empty;
-                b.MouseEnter += (s, e) => { rest = b.ForeColor; b.ForeColor = Hot; };
-                b.MouseLeave += (s, e) => { if (!rest.IsEmpty) b.ForeColor = rest; };
+                b.Tag = "mmm-uwp";
+                b.MouseEnter += (s, e) => b.FlatAppearance.BorderSize = 2;
+                b.MouseLeave += (s, e) => b.FlatAppearance.BorderSize = 0;
             }
+            // A see-through grey works on both the light and the dark theme.
+            var rest = primary ? Accent : Color.FromArgb(70, 128, 128, 128);
             b.FlatStyle = FlatStyle.Flat;
             b.UseVisualStyleBackColor = false;
             b.FlatAppearance.BorderSize = 0;
-            b.BackColor = b.FlatAppearance.MouseOverBackColor = b.FlatAppearance.MouseDownBackColor = Color.Transparent;
-            b.TextAlign = ContentAlignment.MiddleLeft;
-            b.Padding = Padding.Empty;
-            b.Cursor = Cursors.Hand;
-            b.ForeColor = Accent;
+            b.FlatAppearance.BorderColor = Color.FromArgb(150, 150, 150);
+            b.BackColor = b.FlatAppearance.MouseOverBackColor = rest;
+            b.FlatAppearance.MouseDownBackColor = primary ? AccentHover : Color.FromArgb(130, 128, 128, 128);
+            b.TextAlign = ContentAlignment.MiddleCenter;
+            b.Padding = new Padding(8, 0, 8, 0);
+            b.Cursor = Cursors.Default;
+            b.ForeColor = primary ? Color.White : Text;
         }
 
         public static void Style(ListView list)
